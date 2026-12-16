@@ -208,7 +208,8 @@ defmodule ExTURN.Client do
 
       {:ok, client}
     else
-      channel_number = find_free_channel_number(Map.values(client.addr_channel))
+      in_use = Map.values(client.addr_channel) ++ pending_channel_numbers(client)
+      channel_number = find_free_channel_number(in_use)
 
       req =
         channel_bind_request(
@@ -846,6 +847,17 @@ defmodule ExTURN.Client do
     ])
     |> Message.with_integrity(key)
     |> Message.with_fingerprint()
+  end
+
+  # Channel numbers of ChannelBind requests still waiting for an answer. Two binds
+  # sent before the first is answered must not carry the same number: the server
+  # refuses the second with 400 ("same channel number with different peer"), and a
+  # failed new binding puts the client in :error.
+  defp pending_channel_numbers(client) do
+    for {_t_id, %Message{type: %Type{class: :request, method: :channel_bind}} = req} <-
+          client.transactions,
+        {:ok, %ChannelNumber{value: number}} <- [Message.get_attribute(req, ChannelNumber)],
+        do: number
   end
 
   defp find_free_channel_number(channels) do

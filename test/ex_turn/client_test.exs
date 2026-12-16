@@ -6,7 +6,7 @@ defmodule ExTURN.ClientTest do
   alias ExSTUN.Message.Attribute.{ErrorCode, Nonce, Realm, Username, XORMappedAddress}
 
   alias ExTURN.Client
-  alias ExTURN.Attribute.{Data, Lifetime, XORPeerAddress, XORRelayedAddress}
+  alias ExTURN.Attribute.{ChannelNumber, Data, Lifetime, XORPeerAddress, XORRelayedAddress}
 
   @turn_uri ExSTUN.URI.parse!("turn:127.0.0.1:3478?transport=udp")
   @username "testusername"
@@ -274,6 +274,34 @@ defmodule ExTURN.ClientTest do
       {:ok, client} = Client.new(@turn_uri, @username, @password)
       client = allocate(client)
       create_channel(client, @peer_ip, @peer_port)
+    end
+
+    test "binds requested before the first is answered carry different numbers" do
+      {:ok, client} = Client.new(@turn_uri, @username, @password)
+      client = allocate(client)
+      client = create_permission(client, @peer_ip)
+
+      peer_a = {@peer_ip, @peer_port}
+      peer_b = {@peer_ip, @peer_port + 1}
+
+      {:send, _dst, msg_a, client} = Client.create_channel(client, @peer_ip, @peer_port)
+      {:send, _dst, msg_b, client} = Client.create_channel(client, @peer_ip, @peer_port + 1)
+
+      {:ok, req_a} = Message.decode(msg_a)
+      {:ok, req_b} = Message.decode(msg_b)
+      {:ok, %ChannelNumber{value: number_a}} = Message.get_attribute(req_a, ChannelNumber)
+      {:ok, %ChannelNumber{value: number_b}} = Message.get_attribute(req_b, ChannelNumber)
+      assert number_a != number_b
+
+      resp_a = create_channel_bind_success_response(req_a)
+      resp = {:socket_data, client.turn_ip, client.turn_port, resp_a}
+      assert {:channel_created, ^peer_a, client} = Client.handle_message(client, resp)
+      resp_b = create_channel_bind_success_response(req_b)
+      resp = {:socket_data, client.turn_ip, client.turn_port, resp_b}
+      assert {:channel_created, ^peer_b, client} = Client.handle_message(client, resp)
+
+      assert client.addr_channel == %{peer_a => number_a, peer_b => number_b}
+      assert client.state == :allocated
     end
 
     test "refresh success response" do
